@@ -9,28 +9,3 @@ offset_right = 480.0
 offset_bottom = 270.0
 mouse_filter = 2
 script = ExtResource("1_hud")
-
-[node name="HpLabel" type="Label" parent="."]
-layout_mode = 0
-offset_left = 8.0
-offset_top = 8.0
-offset_right = 160.0
-offset_bottom = 24.0
-text = "HP: 9 / 9"
-
-[node name="StaminaBar" type="ProgressBar" parent="."]
-layout_mode = 0
-offset_left = 8.0
-offset_top = 28.0
-offset_right = 168.0
-offset_bottom = 40.0
-max_value = 100.0
-show_percentage = false
-
-[node name="LetterLabel" type="Label" parent="."]
-layout_mode = 0
-offset_left = 8.0
-offset_top = 48.0
-offset_right = 200.0
-offset_bottom = 64.0
-text = "手紙: 猫が運んでいる"

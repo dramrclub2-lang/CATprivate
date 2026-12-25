@@ -1,7 +1,7 @@
 class_name StageRun
 extends RefCounted
-## 試作ステージ1回分の流れ(画面と切り離す)。HP・手紙・ゲームオーバー・チェックポイントを、つなぐ。
-## 画面の動き(猫を動かす、四角を出す)は、stage_prototype.gd が行う。
+## ステージ1回分の流れ(画面と切り離す)。HP・手紙・ゲームオーバー・チェックポイントを、つなぐ。
+## 画面の動き(猫を動かす、四角を出す)は、stage.gd が行う。
 
 var health: Health
 var letter: Letter
@@ -10,9 +10,10 @@ var _flow: GameFlow
 var _touching: Dictionary = {}  # 敵のID → 今、猫と重なっているか
 
 
-func _init(start_pos: Vector2) -> void:
-	_flow = GameFlow.new(start_pos, Config.MAX_HP)
-	_reset(Config.MAX_HP)
+## start_hp は、ストーリーモードで前のステージから持ち越したHP(仕様書 §5)。
+func _init(start_pos: Vector2, start_hp: int = Config.MAX_HP) -> void:
+	_flow = GameFlow.new(start_pos, start_hp)
+	_reset(start_hp)
 
 
 ## HP・手紙・ゲームオーバー判定を新しくする。ゲームオーバー判定は、やり直しのたびに作り直す。
@@ -25,9 +26,9 @@ func _reset(hp: int) -> void:
 
 
 ## 被弾。HPが1減り、手紙を落とす。
-func on_hit(cat_pos: Vector2, facing: float) -> void:
+func on_hit(cat_pos: Vector2, facing: float, letter_scale: float = 1.0) -> void:
 	health.hit()
-	letter.drop(cat_pos, facing)
+	letter.drop(cat_pos, facing, letter_scale)
 
 
 ## 同じ敵には、猫がいったん離れるまで、もう一度は当たらない(壁際で1フレームごとに被弾するのを防ぐ)。

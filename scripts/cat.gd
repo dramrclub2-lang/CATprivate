@@ -10,6 +10,11 @@ var dash_jumping: bool = false  # ダッシュジャンプで飛んでいる間
 var stamina := Stamina.new()
 var air_speed_x: float = 0.0  # 空中で目指している横の速さ(壁に当たっても、押し続けている間は失わない)
 var drop_timer: float = 0.0  # 足場をすり抜けている間の残り秒数(この間、足場に当たらない)
+var facing: float = 1.0  # 向き(最後に押した左右)
+var on_ice: bool = false  # 氷の床の上か(ステージが毎フレーム教える)
+var stop_timer: float = 0.0  # 強制停止の残り秒数(罵声)
+var knockback := Knockback.new()
+var _was_on_floor: bool = true
 
 const PLATFORM_LAYER_NUMBER := 2  # 空中の足場の層の番号(層2)
 
@@ -102,16 +107,63 @@ static func is_dash_jumping_after(was_dash_jumping: bool, on_floor: bool) -> boo
 	return was_dash_jumping and not on_floor
 
 
+## 地上の横の速さ。ふつうは、すぐ目標の速さになる(滑らない)。
+## 氷の上では、遅くなる時と向きを変える時だけ、少しずつ変わる(滑る)。仕様書 §14。
+static func ground_x(current_x: float, target_x: float, ice: bool, delta: float) -> float:
+	var speeding_up := signf(target_x) == signf(current_x) and absf(target_x) >= absf(current_x)
+	if not ice or speeding_up or is_zero_approx(current_x):
+		return target_x
+	return move_toward(current_x, target_x, Config.ICE_BRAKE * delta)
+
+
+## 被弾して、押し戻される。ダッシュジャンプは、ここで終わる(スタミナの凍結も終わる)。
+func push_back(dir: float, distance: float) -> void:
+	knockback.start()
+	dash_jumping = false
+	jump_buffer = 0.0
+	velocity = Vector2(dir * distance / Config.KNOCKBACK_SEC, Config.KNOCKBACK_HOP)
+
+
+## 罵声で、強制的に止まる。手紙は落とさない。
+func force_stop() -> void:
+	stop_timer = Config.FORCED_STOP_SEC
+	dash_jumping = false
+	jump_buffer = 0.0
+
+
+func is_dashing_on_floor() -> bool:
+	return is_on_floor() and absf(velocity.x) > Config.CAT_WALK_SPEED + 1.0
+
+
+## 押し戻されている間と、強制停止の間は、操作を受け付けない。
+func _move_without_control(delta: float) -> void:
+	if stop_timer > 0.0 and not knockback.is_active() and is_on_floor():
+		velocity.x = 0.0
+	velocity.y += Config.CAT_GRAVITY * delta
+	air_speed_x = 0.0
+	stop_timer = maxf(stop_timer - delta, 0.0)
+	knockback.tick(delta)
+	stamina.tick(delta, false)
+	move_and_slide()
+	if not knockback.is_active() and not is_on_floor():
+		velocity.x = 0.0  # 押し戻す距離を守る。その後は、真下に落ちる
+
+
 func _physics_process(delta: float) -> void:
+	if knockback.is_active() or stop_timer > 0.0:
+		_move_without_control(delta)
+		return
 	var on_floor := is_on_floor()
-	var input_dir := Input.get_axis("move_left", "move_right")
+	var input_dir := clampf(Input.get_axis("move_left", "move_right"), -1.0, 1.0)
+	if input_dir != 0.0:
+		facing = signf(input_dir)
 	var dash_intent := Input.is_action_pressed("dash") and input_dir != 0.0
 	var dash_ok := dash_intent and stamina.can_dash()
 
 	dash_jumping = is_dash_jumping_after(dash_jumping, on_floor)
 
 	if on_floor:
-		velocity.x = velocity_for(input_dir, true, dash_ok).x
+		velocity.x = ground_x(velocity.x, velocity_for(input_dir, true, dash_ok).x, on_ice, delta)
 		air_speed_x = velocity.x
 	else:
 		air_speed_x = carry_air_speed(air_speed_x, velocity.x, is_on_wall(), input_dir)
@@ -131,6 +183,7 @@ func _physics_process(delta: float) -> void:
 			var dash_jump := should_dash_jump(dash_intent, dash_ok)
 			velocity.y = jump_velocity_for(dash_jump)
 			dash_jumping = dash_jump
+			Sound.play("dash_jump" if dash_jump else "jump")
 		jump_buffer = 0.0
 		jump_requested = false
 
@@ -139,3 +192,20 @@ func _physics_process(delta: float) -> void:
 	set_collision_mask_value(PLATFORM_LAYER_NUMBER, drop_timer <= 0.0)
 
 	move_and_slide()
+	if is_on_floor() and not _was_on_floor:
+		Sound.play("land")
+	_was_on_floor = is_on_floor()
+
+
+## やり直しの時に、動きを最初の状態に戻す。
+func reset() -> void:
+	velocity = Vector2.ZERO
+	facing = 1.0
+	jump_buffer = 0.0
+	air_speed_x = 0.0
+	drop_timer = 0.0
+	stop_timer = 0.0
+	dash_jumping = false
+	on_ice = false
+	knockback = Knockback.new()
+	stamina = Stamina.new()

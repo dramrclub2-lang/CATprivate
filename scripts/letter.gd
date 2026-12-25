@@ -12,10 +12,11 @@ var _time_left: float = 0.0
 
 ## 被弾した時に、手紙を落とす。猫の向きへ少し転がる(距離は仮置き)。
 ## 落ちている最中や期限切れの手紙は、状態を戻さない。
-func drop(pos: Vector2, facing: float) -> void:
+## distance_scale は、風のあるステージで飛ぶ距離を伸ばす倍率(仕様書 §14)。
+func drop(pos: Vector2, facing: float, distance_scale: float = 1.0) -> void:
 	if _on_ground or expired:
 		return
-	position = pos + Vector2(facing * Config.LETTER_ROLL_DISTANCE, 0.0)
+	position = pos + Vector2(facing * Config.LETTER_ROLL_DISTANCE * distance_scale, 0.0)
 	_on_ground = true
 	expired = false
 	_time_left = Config.LETTER_TIME_SEC
