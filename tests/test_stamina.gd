@@ -1,50 +1,65 @@
 extends GutTest
-# タスク3: スタミナの計算(画面から切り離したテスト)
+## スタミナ(タスク3)のテスト。画面と切り離した計算を守る。
+## 数値は Config から読む(数値を変えても、テストを直さなくて済むように)。
 
-var _s: Stamina
 
-func before_each():
-	_s = Stamina.new()
+func test_dash_drains() -> void:
+	var s := Stamina.new()
+	s.tick(1.0, true)
+	assert_eq(s.value, Config.STAMINA_MAX - Config.STAMINA_DRAIN_PER_SEC)
 
-func test_starts_full():
-	assert_eq(_s.value, Config.STAMINA_MAX)
 
-func test_dash_drains():
-	_s.tick(1.0, true)
-	assert_almost_eq(_s.value, Config.STAMINA_MAX - Config.DASH_DRAIN_PER_SEC, 0.001)
+func test_zero_blocks_dash() -> void:
+	var s := Stamina.new()
+	s.tick(1000.0, true)  # 十分な時間ダッシュして、空にする
+	assert_eq(s.value, 0.0)
+	assert_false(s.can_dash())
 
-func test_regenerates_when_not_dashing():
-	_s.value = 50.0
-	_s.tick(1.0, false)
-	assert_almost_eq(_s.value, 50.0 + Config.STAMINA_REGEN_PER_SEC, 0.001)
 
-func test_zero_blocks_dash():
-	_s.tick(1000.0, true)  # 使い切る
-	assert_eq(_s.value, 0.0)
-	assert_false(_s.can_dash())
-	_s.tick(0.01, true)    # 0でダッシュを押し続けても
-	assert_false(_s.can_dash())
+func test_holding_dash_when_exhausted_recovers() -> void:
+	# 0の時にダッシュを押し続けても、減らず、回復は進む
+	var s := Stamina.new()
+	s.tick(1000.0, true)
+	s.tick(1.0, true)
+	assert_eq(s.value, Config.STAMINA_RECOVER_PER_SEC)
 
-func test_held_dash_after_empty_resumes_only_after_threshold():
-	# 見直し重点3: 0で押し続けても、ちらつかず、回復したら戻る
-	_s.tick(1000.0, true)
-	_s.tick(1.0, true)
-	assert_false(_s.can_dash(), "しきい値(20%)未満はまだ不可")
-	assert_gt(_s.value, 0.0, "押し続けても回復は進む")
-	_s.tick(1.5, true)
-	assert_true(_s.can_dash(), "しきい値を超えたら再びダッシュできる")
 
-func test_item_restores_30_percent():
-	_s.value = 10.0
-	_s.restore(Config.ITEM_SALMON_PERCENT)
-	assert_almost_eq(_s.value, 10.0 + Config.STAMINA_MAX * 0.3, 0.001)
+func test_resume_dash_needs_20_percent() -> void:
+	var s := Stamina.new()
+	s.tick(1000.0, true)
+	var sec_to_resume := Config.STAMINA_MAX * Config.DASH_RESUME_PERCENT / 100.0 / Config.STAMINA_RECOVER_PER_SEC
+	s.tick(sec_to_resume - 0.01, false)
+	assert_false(s.can_dash())
+	s.tick(0.02, false)
+	assert_true(s.can_dash())
 
-func test_restore_caps_at_100():
-	_s.value = 90.0
-	_s.restore(Config.ITEM_CATFOOD_PERCENT)
-	assert_eq(_s.value, Config.STAMINA_MAX)
 
-func test_item_restore_clears_exhaustion():
-	_s.tick(1000.0, true)
-	_s.restore(Config.ITEM_SALMON_PERCENT)
-	assert_true(_s.can_dash())
+func test_frozen_stamina_does_not_drain_or_recover() -> void:
+	var s := Stamina.new()
+	s.tick(1.0, true)
+	var after_dash := s.value
+	s.tick(1.0, true, true)
+	assert_eq(s.value, after_dash)
+	s.tick(1.0, false, true)
+	assert_eq(s.value, after_dash)
+
+
+func test_item_restores_30_percent() -> void:
+	var s := Stamina.new()
+	s.tick(3.0, true)
+	var before := s.value
+	s.restore(Config.ITEM_SALMON_PERCENT)
+	assert_eq(s.value, before + Config.STAMINA_MAX * Config.ITEM_SALMON_PERCENT / 100.0)
+
+
+func test_restore_caps_at_100() -> void:
+	var s := Stamina.new()
+	s.restore(30)
+	assert_eq(s.value, Config.STAMINA_MAX)
+
+
+func test_restore_to_20_percent_allows_dash_again() -> void:
+	var s := Stamina.new()
+	s.tick(1000.0, true)
+	s.restore(Config.DASH_RESUME_PERCENT)
+	assert_true(s.can_dash())

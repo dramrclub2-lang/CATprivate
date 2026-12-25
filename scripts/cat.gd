@@ -1,35 +1,141 @@
 class_name Cat
 extends CharacterBody2D
 ## 猫の移動(走る・止まる・ジャンプ・ダッシュ・ダッシュジャンプ)。
+## 計算は、static な関数に集め、テストで守る。
 
-var jump_requested := false
+
+var jump_requested: bool = false
+var jump_buffer: float = 0.0  # ジャンプを押してから残っている、覚えておく秒数
+var dash_jumping: bool = false  # ダッシュジャンプで飛んでいる間
 var stamina := Stamina.new()
-var _dash_jump_locked := false  # ダッシュジャンプ中は、着地まで速度を保つ
+var air_speed_x: float = 0.0  # 空中で目指している横の速さ(壁に当たっても、押し続けている間は失わない)
+var drop_timer: float = 0.0  # 足場をすり抜けている間の残り秒数(この間、足場に当たらない)
 
-## 入力(-1〜1)から横の速さを決める。離す(0)とすぐ止まり、滑らない。
-## キーボードとパッドの合算が2.0になっても、上限を超えない(見直し重点1)。
-## on_floor は、氷の床など床ごとのルール用に残してある(今は使わない)。
-static func velocity_for(input_dir: float, _on_floor: bool, dashing := false) -> Vector2:
-	var speed := Config.DASH_SPEED if dashing else Config.RUN_SPEED
-	return Vector2(clampf(input_dir, -1.0, 1.0) * speed, 0.0)
+const PLATFORM_LAYER_NUMBER := 2  # 空中の足場の層の番号(層2)
+
+
+## ジャンプの入力を覚えておく時間を1フレーム分減らす。0より下にはならない。
+static func tick_jump_buffer(timer: float, delta: float) -> float:
+	return maxf(timer - delta, 0.0)
+
+
+## ジャンプは押した瞬間に受け付ける(物理処理の中で押下を探すと、取りこぼすため)。
+func _unhandled_input(event: InputEvent) -> void:
+	if event.is_action_pressed("jump") and not event.is_echo():
+		jump_buffer = Config.CAT_JUMP_BUFFER_SEC
+
+
+## 入力(-1〜1)から横の速さを決める。入力が0なら、すぐ0になる(滑らない)。
+## 地上では、ダッシュ中なら速いダッシュの速さ、そうでなければ走る速さ。
+## 空中では、落下地点が少し変わる程度の遅い速さ(猫は空中を自由に走れない)。
+static func velocity_for(input_dir: float, on_floor: bool, dashing: bool = false) -> Vector2:
+	var speed: float
+	if not on_floor:
+		speed = Config.CAT_AIR_SPEED
+	elif dashing:
+		speed = Config.CAT_DASH_SPEED
+	else:
+		speed = Config.CAT_WALK_SPEED
+	return Vector2(input_dir * speed, 0.0)
+
+
+## 空中の横の速さ。マリオ風: 左右を押していない時は勢いをそのまま保つ。
+## 押している時は、目標の速さへゆっくり寄せる(向きを少し変えられる程度)。
+## ダッシュジャンプ中は、速さを変えない(着地まで、ダッシュの速さを保つ)。
+static func air_x(current_x: float, input_dir: float, delta: float, dash_jumping_now: bool) -> float:
+	if dash_jumping_now:
+		return current_x
+	return steer_air(current_x, input_dir, delta)
+
+
+## 空中で左右を押した時の、横の速さの寄せ方(通常のジャンプ)。
+static func steer_air(current_x: float, input_dir: float, delta: float) -> float:
+	if input_dir == 0.0:
+		return current_x
+	var target_x := velocity_for(input_dir, false).x
+	return move_toward(current_x, target_x, Config.CAT_AIR_STEER * delta)
+
+
+## 空中の横の勢いを、壁(段差)に当たっても失わないようにする。
+## 壁に押し付けた状態で跳ぶと、実際の速さは壁で0になるが、同じ向きを押し続けている間は、
+## 目指している速さ(intended_x)を保つ。押すのをやめた時や逆向きを押した時は、実際の速さに合わせる。
+static func carry_air_speed(intended_x: float, actual_x: float, on_wall: bool, input_dir: float) -> float:
+	if on_wall and signf(input_dir) != signf(intended_x):
+		return actual_x
+	return intended_x
+
+
+## 下+ジャンプで、足場をすり抜けて降りるか。足場の上に立っている時だけ。
+## 地面の上で下を押してジャンプしても、通常のジャンプ。
+static func should_drop_through(down_held: bool, standing_on_platform: bool) -> bool:
+	return down_held and standing_on_platform
+
+
+## 今、足場(層2)の上に立っているか。直前の移動で当たった床を調べる。
+func _standing_on_platform() -> bool:
+	for i in get_slide_collision_count():
+		var collision := get_slide_collision(i)
+		var body := collision.get_collider() as CollisionObject2D
+		if body != null and body.get_collision_layer_value(PLATFORM_LAYER_NUMBER) and collision.get_normal().y < 0.0:
+			return true
+	return false
+
+
+## ジャンプで上がれる高さ(頂点まで、px)。足場を置く高さの上限を決めるのに使う。
+static func max_jump_rise(dash_jump: bool) -> float:
+	var v := jump_velocity_for(dash_jump)
+	return v * v / (2.0 * Config.CAT_GRAVITY)
+
+
+## ダッシュジャンプになるか。ダッシュ中で、スタミナが残っている時だけ。
+static func should_dash_jump(dash_intent: bool, stamina_can_dash: bool) -> bool:
+	return dash_intent and stamina_can_dash
+
+
+## ジャンプの初速。ダッシュジャンプは、通常より高く飛ぶ。
+static func jump_velocity_for(dash_jump: bool) -> float:
+	return Config.CAT_DASH_JUMP_VELOCITY if dash_jump else Config.CAT_JUMP_VELOCITY
+
+
+## 空中のダッシュジャンプは、着地した時に終わる。
+static func is_dash_jumping_after(was_dash_jumping: bool, on_floor: bool) -> bool:
+	return was_dash_jumping and not on_floor
+
 
 func _physics_process(delta: float) -> void:
-	var dir := Input.get_axis("move_left", "move_right")
-	jump_requested = Input.is_action_just_pressed("jump")
-	# ダッシュは地上だけ。向きを入れていない時は、減らさない
-	var dashing := is_on_floor() and dir != 0.0 and Input.is_action_pressed("dash") and stamina.can_dash()
-	if is_on_floor():
-		_dash_jump_locked = false
-		velocity.x = velocity_for(dir, true, dashing).x
-		if jump_requested:
-			velocity.y = Config.JUMP_VELOCITY
-			if dashing:
-				_dash_jump_locked = true  # ダッシュ速度のまま着地まで飛ぶ(スタミナは減らさない)
+	var on_floor := is_on_floor()
+	var input_dir := Input.get_axis("move_left", "move_right")
+	var dash_intent := Input.is_action_pressed("dash") and input_dir != 0.0
+	var dash_ok := dash_intent and stamina.can_dash()
+
+	dash_jumping = is_dash_jumping_after(dash_jumping, on_floor)
+
+	if on_floor:
+		velocity.x = velocity_for(input_dir, true, dash_ok).x
+		air_speed_x = velocity.x
 	else:
-		velocity.y += Config.GRAVITY * delta
-		if not _dash_jump_locked:
-			velocity.x = velocity_for(dir, false).x
-	# ダッシュジャンプ中は、スタミナを減らさず、回復もさせない(凍結)
-	if not _dash_jump_locked:
-		stamina.tick(delta, dashing)
+		air_speed_x = carry_air_speed(air_speed_x, velocity.x, is_on_wall(), input_dir)
+		air_speed_x = air_x(air_speed_x, input_dir, delta, dash_jumping)
+		velocity.x = air_speed_x
+		velocity.y += Config.CAT_GRAVITY * delta
+
+	# スタミナ: ダッシュ中は減り、飛んでいる間は凍結(減らず、回復もしない)
+	stamina.tick(delta, on_floor and dash_intent, dash_jumping)
+
+	jump_buffer = tick_jump_buffer(jump_buffer, delta)
+	jump_requested = jump_buffer > 0.0
+	if jump_requested and on_floor:
+		if should_drop_through(Input.is_action_pressed("move_down"), _standing_on_platform()):
+			drop_timer = Config.PLATFORM_DROP_SEC  # 跳ばずに、足場をすり抜けて降りる
+		else:
+			var dash_jump := should_dash_jump(dash_intent, dash_ok)
+			velocity.y = jump_velocity_for(dash_jump)
+			dash_jumping = dash_jump
+		jump_buffer = 0.0
+		jump_requested = false
+
+	# すり抜け中は、足場に当たらない。終わったら、また当たる
+	drop_timer = maxf(drop_timer - delta, 0.0)
+	set_collision_mask_value(PLATFORM_LAYER_NUMBER, drop_timer <= 0.0)
+
 	move_and_slide()
